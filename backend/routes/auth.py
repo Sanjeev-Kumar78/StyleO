@@ -383,7 +383,7 @@ async def forgot_password(body: ForgotPasswordRequest):
 
 
 @auth_router.post("/reset-password")
-async def reset_password(body: ResetPasswordRequest):
+async def reset_password(body: ResetPasswordRequest, request: Request):
     try:
         validate_password(body.password)
     except ValueError as e:
@@ -399,7 +399,10 @@ async def reset_password(body: ResetPasswordRequest):
     user.token_version += 1  # sign out every existing session
     await user.save()
     await invalidate_user_auth_cache(user.id)
-    await rate_limit.reset(f"login:{user.email}")
+    # Clear both login limits so the new password works straight away.
+    account_key = f"login:{user.email}"
+    await rate_limit.reset(account_key)
+    await rate_limit.reset(f"{account_key}:{rate_limit.client_address(request)}")
     return {"message": "Password updated. You can now sign in."}
 
 

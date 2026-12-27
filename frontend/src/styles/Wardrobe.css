@@ -98,7 +98,7 @@
 
 /* Reveal actions on hover */
 .wr-card-actions {
-  @apply flex items-center justify-between mt-2 opacity-0 pointer-events-none transition-opacity duration-200 gap-2;
+  @apply flex items-center justify-between mt-2 opacity-0 pointer-events-none transition-opacity duration-200 gap-1.5;
 }
 .wr-card:hover .wr-card-actions,
 .wr-card:focus-within .wr-card-actions {
@@ -172,7 +172,7 @@
 .wr-toggle-btn {
   @apply inline-flex justify-center items-center gap-1.5 rounded-full
          border border-(--border-subtle) bg-(--bg-elevated) text-(--text-primary)
-         font-(family-name:--font-body) font-medium transition-all duration-200 py-[0.38rem] px-[0.72rem] text-[0.68rem] flex-1;
+         font-(family-name:--font-body) font-medium transition-all duration-200 py-[0.38rem] px-[0.5rem] text-[0.68rem] flex-auto whitespace-nowrap;
 }
 
 .wr-toggle-btn:hover:not(:disabled) {
@@ -183,7 +183,7 @@
 .wr-delete-btn {
   @apply inline-flex justify-center items-center gap-1.5 rounded-full
          border border-(--danger-border) bg-(--danger-bg) text-(--danger-text)
-         font-(family-name:--font-body) font-medium transition-all duration-200 py-[0.38rem] px-[0.72rem] text-[0.68rem] flex-1;
+         font-(family-name:--font-body) font-medium transition-all duration-200 py-[0.38rem] px-[0.5rem] text-[0.68rem] flex-auto whitespace-nowrap;
 }
 
 .wr-delete-btn:hover:not(:disabled) {
