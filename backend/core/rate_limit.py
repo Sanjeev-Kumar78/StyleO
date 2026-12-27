@@ -19,29 +19,24 @@ def _too_many() -> HTTPException:
     )
 
 
-async def check_limit(key: str, limit: int) -> None:
-    """Raise 429 if *key* has already been recorded *limit* times."""
+async def hit(key: str, limit: int, window_seconds: int) -> None:
+    """Count this request and raise 429 once *key* is over *limit*.
+
+    INCR returns the new count atomically, so parallel requests cannot all
+    slip under the limit.
+    """
     client = setup_redis.redis_client
     if client is None:
         return
     try:
-        count = int(await client.get(PREFIX + key) or 0)
-    except Exception as exc:
-        logger.warning("Rate limit read failed: %s", exc)
-        return
-    if count >= limit:
-        raise _too_many()
-
-
-async def record(key: str, window_seconds: int) -> None:
-    client = setup_redis.redis_client
-    if client is None:
-        return
-    try:
-        if await client.incr(PREFIX + key) == 1:
+        count = await client.incr(PREFIX + key)
+        if count == 1:
             await client.expire(PREFIX + key, window_seconds)
     except Exception as exc:
-        logger.warning("Rate limit write failed: %s", exc)
+        logger.warning("Rate limit check failed: %s", exc)
+        return
+    if count > limit:
+        raise _too_many()
 
 
 async def reset(key: str) -> None:
@@ -52,9 +47,3 @@ async def reset(key: str) -> None:
         await client.delete(PREFIX + key)
     except Exception as exc:
         logger.warning("Rate limit reset failed: %s", exc)
-
-
-async def hit(key: str, limit: int, window_seconds: int) -> None:
-    """Check the limit and count this request."""
-    await check_limit(key, limit)
-    await record(key, window_seconds)

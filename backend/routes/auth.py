@@ -191,14 +191,14 @@ async def login(
     # OAuth2 spec uses 'username' field, but we use it for email
     email = form_data.username.lower().strip()
     limit_key = f"login:{email}"
-    await rate_limit.check_limit(limit_key, limit=10)
+    # Count the attempt before verifying it; a successful login resets the count.
+    await rate_limit.hit(limit_key, limit=10, window_seconds=15 * 60)
     user = await User.find_one(User.email == email)
     if user is None or user.hashed_password is None or not await run_in_threadpool(
         verify_password,
         form_data.password,
         user.hashed_password.get_secret_value(),
     ):
-        await rate_limit.record(limit_key, window_seconds=15 * 60)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",

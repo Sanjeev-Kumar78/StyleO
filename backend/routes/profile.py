@@ -143,7 +143,7 @@ async def update_profile(
     update_data = payload.model_dump(exclude_unset=True)
     for list_field in ("style_preference", "favorite_colors"):
         if update_data.get(list_field, []) is None:
-            del update_data[list_field]
+            update_data[list_field] = []
     if not update_data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
