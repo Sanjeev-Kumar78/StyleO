@@ -54,18 +54,39 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="StyleO API", lifespan=lifespan,
               description="API for StyleO", version="1.0.0")
 
-allowed_origins = ["http://localhost:5173"]
-frontend_origin = str(settings.FRONTEND_URL).strip()
+# The origin is the website making the request (the Vercel frontend), not the
+# host the API is served from, so API Gateway / CloudFront need no entry here.
+allowed_origins = ["http://localhost:5173", "https://styleo.vercel.app"]
+frontend_origin = str(settings.FRONTEND_URL).strip().rstrip("/")
 if frontend_origin:
     allowed_origins.append(frontend_origin)
 
-cors_origin_regex = (
-    r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
-    r"|^https://.*\.execute-api\.[a-z0-9-]+\.amazonaws\.com$"
-    r"|^https://.*\.cloudfront\.net$"
-)
+cors_origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 
 # Middleware
+@app.middleware("http")
+async def block_cross_site_writes(request: Request, call_next):
+    """CSRF guard: the auth cookie is SameSite=None, so check who is writing."""
+    origin = request.headers.get("origin")
+    if origin:
+        trusted = origin in allowed_origins or bool(re.match(cors_origin_regex, origin))
+    else:
+        # Without an Origin, only callers that do not rely on the cookie pass.
+        trusted = ("access_token" not in request.cookies
+                   or "authorization" in request.headers)
+    if (
+        request.method in ("POST", "PUT", "PATCH", "DELETE")
+        and not trusted
+        # Browsers set this themselves; keeps the API's own /docs working.
+        and request.headers.get("sec-fetch-site") != "same-origin"
+    ):
+        return JSONResponse(
+            status_code=403,
+            content={"error": "http_error", "message": "Origin not allowed"},
+        )
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,

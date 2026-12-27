@@ -11,6 +11,8 @@ from db.CRUD import create_user, is_email_taken, is_username_taken
 from core.config import settings
 from fastapi import APIRouter, Request, Response, HTTPException, Depends, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.concurrency import run_in_threadpool
+from core import rate_limit
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from models.Model import User, UserCreate, UserResponse, Provider
@@ -51,6 +53,11 @@ async def invalidate_user_auth_cache(user_id: str | PydanticObjectId) -> None:
         pass
 
 
+def _issue_token(user: User) -> str:
+    return create_access_token(
+        data={"sub": str(user.id), "tv": user.token_version})
+
+
 # Dependency
 async def get_current_user(
     request: Request,
@@ -85,6 +92,8 @@ async def get_current_user(
                 cached_user = User.model_validate(cached_user_data)
                 if not cached_user.is_active:
                     raise credentials_exc
+                if payload.get("tv", 0) != cached_user.token_version:
+                    raise credentials_exc
                 await redis_client.expire(
                     cache_key,
                     CURRENT_USER_CACHE_TTL_SECONDS,
@@ -96,6 +105,9 @@ async def get_current_user(
 
     user = await User.get(PydanticObjectId(user_id))
     if user is None or not user.is_active:
+        raise credentials_exc
+    # Tokens issued before an account change (e.g. Google linking) are rejected.
+    if payload.get("tv", 0) != user.token_version:
         raise credentials_exc
 
     if redis_client is not None:
@@ -139,7 +151,7 @@ async def register(body: UserCreate, response: Response):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     # hashed password after validation checks
-    hashed_password = hash_password(body.password)
+    hashed_password = await run_in_threadpool(hash_password, body.password)
     try:
         user: User = await create_user(body.username, body.email, hashed_password)
     except ValueError as e:
@@ -152,7 +164,7 @@ async def register(body: UserCreate, response: Response):
             detail=str(e)
         )
     # Set the cookie or return the token as needed
-    token = create_access_token(data={"sub": str(user.id)})
+    token = _issue_token(user)
     # Cookie delivery (browser clients)
     set_auth_cookie(response, token)
     # Header delivery (API / mobile clients)
@@ -161,6 +173,7 @@ async def register(body: UserCreate, response: Response):
 
 @auth_router.post("/login")
 async def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     response: Response = None,
 ):
@@ -177,9 +190,19 @@ async def login(
     - an httponly cookie (for browser clients).
     """
     # OAuth2 spec uses 'username' field, but we use it for email
-    user = await User.find_one(User.email == form_data.username)
-    if user is None or user.hashed_password is None or not verify_password(
-        form_data.password, user.hashed_password.get_secret_value()
+    email = form_data.username.lower().strip()
+    account_key = f"login:{email}"
+    client_key = f"{account_key}:{rate_limit.client_address(request)}"
+    # Count the attempt before verifying it; a successful login resets the count.
+    # The tight limit is per caller, so a stranger cannot lock the owner out;
+    # the higher per-account limit still caps guessing from many addresses.
+    await rate_limit.hit(client_key, limit=10, window_seconds=15 * 60)
+    await rate_limit.hit(account_key, limit=50, window_seconds=15 * 60)
+    user = await User.find_one(User.email == email)
+    if user is None or user.hashed_password is None or not await run_in_threadpool(
+        verify_password,
+        form_data.password,
+        user.hashed_password.get_secret_value(),
     ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -190,8 +213,10 @@ async def login(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="Account is disabled")
 
+    await rate_limit.reset(client_key)
+    await rate_limit.reset(account_key)
     await invalidate_user_auth_cache(user.id)
-    token = create_access_token(data={"sub": str(user.id)})
+    token = _issue_token(user)
 
     # Cookie delivery (browser clients)
     set_auth_cookie(response, token)
@@ -223,7 +248,8 @@ async def google_auth(body: GoogleAuthRequest, response: Response):
     - Sets JWT cookie for session.
     """
     try:
-        payload = id_token.verify_oauth2_token(
+        payload = await run_in_threadpool(
+            id_token.verify_oauth2_token,
             body.credential,
             google_requests.Request(),
             settings.GOOGLE_CLIENT_ID,
@@ -242,14 +268,24 @@ async def google_auth(body: GoogleAuthRequest, response: Response):
             detail="Google account has no email",
         )
 
-    # Check if user already exists with this email
-    user = await User.find_one(User.email == email)
+    if payload.get("email_verified") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google email is not verified",
+        )
+
+    # Check if user already exists with this email. Stored emails are lowercase,
+    # except some created by earlier Google sign-ins, so try both forms.
+    user = await User.find_one(User.email == email.lower())
+    if user is None and email != email.lower():
+        user = await User.find_one(User.email == email)
 
     if user:
         # Merge: update provider to google if it was local-only
         if user.provider == Provider.local:
             user.provider = Provider.google
             user.hashed_password = None  # clear local password since Google is now the provider
+            user.token_version += 1  # sign out sessions opened with that password
             await user.save()
             await invalidate_user_auth_cache(user.id)
     else:
@@ -264,7 +300,7 @@ async def google_auth(body: GoogleAuthRequest, response: Response):
 
         user = User(
             username=username,
-            email=email,
+            email=email.lower(),
             provider=Provider.google,
             hashed_password=None,
         )
@@ -276,7 +312,7 @@ async def google_auth(body: GoogleAuthRequest, response: Response):
             detail="Account is disabled",
         )
 
-    token = create_access_token(data={"sub": str(user.id)})
+    token = _issue_token(user)
     set_auth_cookie(response, token)
     return {"access_token": token, "token_type": "bearer"}
 

@@ -756,39 +756,8 @@ const HomePage: React.FC = () => {
                 </motion.button>
               </Link>
 
-              {/* Secondary ghost CTA */}
-              <motion.button
-                className="hp-hero-cta-secondary"
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.97 }}
-              >
-                <span className="hp-hero-cta-play-circle">
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="10"
-                    height="10"
-                    fill="var(--text-dim)"
-                  >
-                    <path d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z" />
-                  </svg>
-                </span>
-                Watch demo
-              </motion.button>
             </div>
 
-            {/* Stats strip */}
-            <div className="hp-hero-stats">
-              {[
-                ["2,400+", "garments tracked"],
-                ["98%", "outfit accuracy"],
-                ["4.9 ★", "user rating"],
-              ].map(([val, label]) => (
-                <div key={label}>
-                  <p className="hp-hero-stat-val">{val}</p>
-                  <p className="hp-hero-stat-label">{label}</p>
-                </div>
-              ))}
-            </div>
           </motion.div>
 
           {/*  Right: Jacket visual  */}
@@ -968,7 +937,7 @@ const HomePage: React.FC = () => {
               >
                 <div className="hp-weather-card-header">
                   <span className="hp-weather-location">Today · Your City</span>
-                  <span className="hp-weather-preview-badge">Preview</span>
+                  <span className="hp-weather-preview-badge">Example</span>
                 </div>
                 <div className="hp-weather-body">
                   <div>
@@ -1011,7 +980,7 @@ const HomePage: React.FC = () => {
                       strokeLinejoin="round"
                     />
                   </svg>
-                  Enable location in settings for live local weather
+                  Illustrative only. Live weather and calendar are not connected yet.
                 </p>
               </motion.div>
 
@@ -1207,6 +1176,19 @@ const HomePage: React.FC = () => {
           </Link>
         </div>
       </motion.section>
+
+      {/* Plain anchor: the privacy policy is a static page outside the SPA */}
+      <footer className="hp-legal-footer">
+        <p>
+          StyleO is a wardrobe management app that catalogues your clothes and
+          suggests outfits. Sign in with Google uses only your name and email
+          address to create and access your account.
+        </p>
+        <p>
+          <a href="/privacy">Privacy Policy</a> · <Link to="/about">About</Link>{" "}
+          · <Link to="/contact">Contact</Link>
+        </p>
+      </footer>
     </div>
   );
 };

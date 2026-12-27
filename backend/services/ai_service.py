@@ -30,7 +30,11 @@ def _get_gemini_client() -> genai.Client:
             raise RuntimeError(
                 "GEMINI_API_KEY is not set.  Add it to your .env file."
             )
-        _gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        # The "-latest" aliases only exist on v1beta; SDK 3.x defaults to v1.
+        _gemini_client = genai.Client(
+            api_key=settings.GEMINI_API_KEY,
+            http_options=genai_types.HttpOptions(api_version="v1beta"),
+        )
     return _gemini_client
 
 
@@ -151,7 +155,7 @@ async def generate_wardrobe_ai_description(
     response_text = None
     try:
         response = await client.aio.models.generate_content(
-            model="gemini-3.1-flash-lite-preview",
+            model=settings.GEMINI_DESCRIBE_MODEL,
             contents=contents,
             config=genai_types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -327,15 +331,27 @@ async def get_gemini_outfit_recommendations(
         + "\n".join(item_summaries)
     )
 
-    try:
-        response = await client.aio.models.generate_content(
-            model="gemini-3-flash-preview",
+    async def generate(model: str):
+        return await client.aio.models.generate_content(
+            model=model,
             contents=prompt,
             config=genai_types.GenerateContentConfig(
                 response_mime_type="application/json",
                 temperature=0.4,
             )
         )
+
+    try:
+        try:
+            response = await generate(settings.GEMINI_RECOMMEND_MODEL)
+        except APIError as api_exc:
+            if api_exc.code != 503:
+                raise
+            # The newest Flash model is often overloaded; use the lighter one.
+            logger.warning("%s unavailable, retrying with %s",
+                           settings.GEMINI_RECOMMEND_MODEL,
+                           settings.GEMINI_DESCRIBE_MODEL)
+            response = await generate(settings.GEMINI_DESCRIBE_MODEL)
     except APIError as api_exc:
         logger.error("Gemini API error: %s", api_exc)
         raise GeminiServiceError(f"Gemini API error: {api_exc}") from api_exc

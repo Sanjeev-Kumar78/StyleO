@@ -15,6 +15,7 @@ from services.ai_service import (
     get_voyage_query_embedding,
 )
 from fastapi_cache import FastAPICache
+from core import rate_limit
 from beanie import PydanticObjectId
 
 recommend_router = APIRouter(prefix="/recommend", tags=["Recommendation"])
@@ -123,6 +124,8 @@ async def recommend_outfits(
     Results are cached in Redis for 5 minutes keyed on user + request body.
     We bypass @cache because fastapi-cache2 ignores POST requests by design.
     """
+    await rate_limit.hit(
+        f"recommend:{current_user.id}", limit=30, window_seconds=3600)
     # Check Redis cache first — skip all the expensive work if we have a hit
     cache_key = _recommend_cache_key(str(current_user.id), request)
     backend = FastAPICache.get_backend()

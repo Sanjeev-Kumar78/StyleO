@@ -139,7 +139,11 @@ async def update_profile(
     """Update editable profile fields. Only provided fields are changed (PATCH semantics)."""
     profile = await _get_or_create_profile(current_user)
 
-    update_data = payload.model_dump(exclude_none=True)
+    # An explicit null clears a field; omitted fields are left alone.
+    update_data = payload.model_dump(exclude_unset=True)
+    for list_field in ("style_preference", "favorite_colors"):
+        if update_data.get(list_field, []) is None:
+            update_data[list_field] = []
     if not update_data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

@@ -312,7 +312,7 @@ export default function Wardrobe() {
 
         {/* Filters */}
         {!isEmpty && (
-          <section className="flex flex-wrap gap-2 mb-6 items-center">
+          <section className="wr-filters">
             <p className="text-(--text-dim) text-[0.8rem] font-medium mr-2">
               Filters:
             </p>

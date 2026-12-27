@@ -196,8 +196,9 @@ const ProfilePage = () => {
     );
   }
 
+  // The preview is always a local blob: URL; encodeURI keeps it from being read as markup.
   const avatarSrc = avatarPreview
-    ? avatarPreview
+    ? encodeURI(avatarPreview)
     : profile?.avatar_url
     ? `${BACKEND_BASE_URL}${profile.avatar_url}`
     : null;

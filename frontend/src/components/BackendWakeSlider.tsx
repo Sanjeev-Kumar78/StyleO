@@ -4,8 +4,18 @@ import { useBackendStatus } from "../hooks/useBackendStatus";
 import { FaServer, FaCheckCircle, FaExclamationCircle } from "react-icons/fa";
 import { MdRefresh } from "react-icons/md";
 
+const formatTime = (seconds: number): string =>
+  `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
 export const BackendWakeSlider: React.FC = () => {
-  const { status, progress, isWaking, triggerWake } = useBackendStatus();
+  const {
+    status,
+    progress,
+    elapsedSeconds,
+    estimateSeconds,
+    isWaking,
+    triggerWake,
+  } = useBackendStatus();
 
   if (!isWaking) return null;
 
@@ -18,6 +28,8 @@ export const BackendWakeSlider: React.FC = () => {
         transition={{ type: "spring", stiffness: 260, damping: 25 }}
         style={{
           width: "100%",
+          // Without this the flex form container squeezes and clips the card.
+          flexShrink: 0,
           marginBottom: "1.25rem",
           overflow: "hidden",
         }}
@@ -99,10 +111,10 @@ export const BackendWakeSlider: React.FC = () => {
                     opacity: 0.8,
                   }}
                 >
-                  {status === "waking" && "AWS EC2 is booting. This takes ~60-90s on first load."}
-                  {status === "health-check" && "Server is running. Waiting for the app to be ready..."}
+                  {status === "waking" && "The server sleeps when idle and is starting now."}
+                  {status === "health-check" && "Server is on. Waiting for the app to be ready."}
                   {status === "ready" && "Connected successfully. Syncing closet..."}
-                  {status === "error" && "EC2 failed to start within the window. Try a retry pinger."}
+                  {status === "error" && "The server did not start in time. Please retry."}
                 </span>
               </div>
             </div>
@@ -167,6 +179,21 @@ export const BackendWakeSlider: React.FC = () => {
               )}
             </div>
           </div>
+
+          {(status === "waking" || status === "health-check") && (
+            <span
+              style={{
+                fontFamily: "var(--font-body)",
+                fontSize: "0.75rem",
+                color: "var(--text-dim)",
+              }}
+            >
+              {formatTime(elapsedSeconds)} elapsed ·{" "}
+              {elapsedSeconds < estimateSeconds
+                ? `usually about ${formatTime(estimateSeconds)}`
+                : "taking a little longer than usual"}
+            </span>
+          )}
 
           {/* Slider/Progress Bar */}
           <div

@@ -20,6 +20,7 @@ interface OutfitRecommendation {
   reason: string;
 }
 
+const EXAMPLE_OCCASIONS = ["Office", "Casual brunch", "Date night", "Gym"];
 const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export default function Recommendations() {
@@ -174,6 +175,24 @@ export default function Recommendations() {
             )}
           </button>
         </motion.form>
+
+        {!outfits && !loading && !error && (
+          <section className="rec-hint">
+            <p>No outfits yet. Pick an idea to start, then press Generate Outfits.</p>
+            <div className="rec-hint-chips">
+              {EXAMPLE_OCCASIONS.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  className="rec-hint-chip"
+                  onClick={() => setOccasion(example)}
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <AnimatePresence>
           {error && (

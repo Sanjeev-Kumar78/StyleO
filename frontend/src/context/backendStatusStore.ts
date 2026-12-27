@@ -10,6 +10,8 @@ export type BackendStatus =
 export interface BackendStatusContextType {
   status: BackendStatus;
   progress: number;
+  elapsedSeconds: number;
+  estimateSeconds: number;
   isWaking: boolean;
   triggerWake: () => void;
 }
