@@ -4,6 +4,7 @@ import {
   HiOutlineTrash,
   HiOutlineCheckCircle,
   HiOutlineClock,
+  HiOutlinePencil,
 } from "react-icons/hi";
 import useAuthenticatedImage from "../../hooks/useAuthenticatedImage";
 
@@ -24,6 +25,7 @@ interface WardrobeCardProps {
   item: WardrobeCardItem;
   index: number;
   onDelete: (itemId: string) => void;
+  onEdit: (item: WardrobeCardItem) => void;
   onToggleClean: (itemId: string, currentCleanStatus: boolean) => void;
   deleting: boolean;
 }
@@ -39,6 +41,7 @@ export default function WardrobeCard({
   item,
   index,
   onDelete,
+  onEdit,
   onToggleClean,
   deleting,
 }: WardrobeCardProps) {
@@ -117,6 +120,15 @@ export default function WardrobeCard({
                 <HiOutlineCheckCircle size={13} /> Mark Clean
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            className="wr-toggle-btn"
+            onClick={() => onEdit(item)}
+            aria-label={`Edit ${item.item_type}`}
+          >
+            <HiOutlinePencil size={13} /> Edit
           </button>
 
           <button

@@ -196,6 +196,7 @@ class UserResponse(BaseModel):
     id: Optional[PydanticObjectId] = Field(None, alias="_id")
     username: str
     email: EmailStr
+    provider: Provider = Provider.local
     created_at: datetime
 
     model_config = {"populate_by_name": True}

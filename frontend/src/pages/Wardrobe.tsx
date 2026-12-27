@@ -13,8 +13,13 @@ import {
 import WardrobeCard, {
   type WardrobeCardItem,
 } from "../components/wardrobe/WardrobeCard";
+import EditItemModal, {
+  type ItemChanges,
+} from "../components/wardrobe/EditItemModal";
 import api from "../services/api";
 import "../styles/Wardrobe.css";
+import useWardrobeSearch from "../hooks/useWardrobeSearch";
+import { loadWardrobe, saveWardrobe } from "../services/offlineCache";
 
 interface WardrobeItem extends WardrobeCardItem {
   worn_count: number;
@@ -31,7 +36,11 @@ interface WardrobePageResponse {
 const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export default function Wardrobe() {
-  const [items, setItems] = useState<WardrobeItem[]>([]);
+  const [items, setItems] = useState<WardrobeItem[]>(() =>
+    loadWardrobe<WardrobeItem>(),
+  );
+  // True while what is on screen is only the saved copy.
+  const [stale, setStale] = useState(() => loadWardrobe().length > 0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +56,18 @@ export default function Wardrobe() {
     new Date().toISOString(),
   );
   const [cursorId, setCursorId] = useState<string | null>(null);
+  const [editingItem, setEditingItem] = useState<WardrobeCardItem | null>(null);
+  const [saving, setSaving] = useState(false);
+  const search = useWardrobeSearch();
+  const { update: updateResults } = search;
+  // Edits apply to the full list and to any search results on screen.
+  const updateItems = useCallback(
+    (change: <T extends WardrobeItem>(list: T[]) => T[]) => {
+      setItems((prev) => change(prev));
+      updateResults((prev) => change(prev));
+    },
+    [updateResults],
+  );
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const isFetchingRef = useRef(false);
   const hasLoadedRef = useRef(false);
@@ -94,6 +115,7 @@ export default function Wardrobe() {
           return dedupedById;
         });
 
+        setStale(false);
         setCursorCreatedAt(nextCursorCreatedAt);
         setCursorId(nextCursorId);
         setHasMore(nextHasMore);
@@ -129,7 +151,18 @@ export default function Wardrobe() {
   }, [fetchPage]);
 
   useEffect(() => {
-    if (loading || loadingMore || !hasMore) return;
+    if (!stale && !loading) saveWardrobe(items);
+  }, [items, stale, loading]);
+
+  // The server may still be waking up: try again until the copy is refreshed.
+  useEffect(() => {
+    if (!stale || loading) return;
+    const timer = setTimeout(() => fetchPage(false), 10_000);
+    return () => clearTimeout(timer);
+  }, [stale, loading, fetchPage]);
+
+  useEffect(() => {
+    if (stale || loading || loadingMore || !hasMore) return;
     const node = sentinelRef.current;
     if (!node) return;
 
@@ -145,7 +178,7 @@ export default function Wardrobe() {
 
     observer.observe(node);
     return () => observer.disconnect();
-  }, [fetchPage, hasMore, loading, loadingMore]);
+  }, [fetchPage, hasMore, loading, loadingMore, stale]);
 
   const handleDeleteItem = useCallback(
     async (itemId: string) => {
@@ -160,7 +193,7 @@ export default function Wardrobe() {
 
       try {
         await api.delete(`/wardrobe/${itemId}`);
-        setItems((prev) => prev.filter((item) => item.id !== itemId));
+        updateItems((prev) => prev.filter((item) => item.id !== itemId));
       } catch (err: unknown) {
         const axiosErr = err as {
           message?: string;
@@ -180,13 +213,46 @@ export default function Wardrobe() {
         });
       }
     },
-    [items],
+    [items, updateItems],
   );
+
+  const handleSaveItem = async (changes: ItemChanges) => {
+    if (!editingItem) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.patch(`/wardrobe/${editingItem.id}`, {
+        ...changes,
+        category: changes.category || null,
+      });
+      updateItems((prev) =>
+        prev.map((item) =>
+          item.id === editingItem.id ? { ...item, ...changes } : item,
+        ),
+      );
+      setEditingItem(null);
+    } catch {
+      setError("Unable to save your changes right now.");
+      setEditingItem(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCleanAll = async () => {
+    setError(null);
+    try {
+      await api.post("/wardrobe/clean-all");
+      updateItems((prev) => prev.map((item) => ({ ...item, is_clean: true })));
+    } catch {
+      setError("Unable to clean your laundry basket right now.");
+    }
+  };
 
   const handleToggleClean = useCallback(
     async (itemId: string, currentCleanStatus: boolean) => {
       // Optimistic UI update
-      setItems((prev) =>
+      updateItems((prev) =>
         prev.map((item) =>
           item.id === itemId
             ? {
@@ -208,7 +274,7 @@ export default function Wardrobe() {
       } catch (err: unknown) {
         console.error("[Wardrobe] Toggle status error:", err);
         // Revert on failure
-        setItems((prev) =>
+        updateItems((prev) =>
           prev.map((item) =>
             item.id === itemId
               ? {
@@ -224,7 +290,7 @@ export default function Wardrobe() {
         setError("Unable to update item status.");
       }
     },
-    [],
+    [updateItems],
   );
 
   const stats = useMemo(() => {
@@ -243,14 +309,14 @@ export default function Wardrobe() {
   }, [items]);
 
   const displayedItems = useMemo(() => {
-    return items.filter((item) => {
+    return (search.results ?? items).filter((item) => {
       if (filterStatus === "clean" && !item.is_clean) return false;
       if (filterStatus === "used" && item.is_clean) return false;
       if (filterCategory !== "all" && item.category !== filterCategory)
         return false;
       return true;
     });
-  }, [items, filterStatus, filterCategory]);
+  }, [items, search.results, filterStatus, filterCategory]);
 
   const isEmpty = !loading && items.length === 0;
 
@@ -308,11 +374,25 @@ export default function Wardrobe() {
           <div className="wr-chip">
             <HiOutlineTemplate size={14} /> {stats.patterns} Patterns
           </div>
+          {stats.clean < stats.total && (
+            <button type="button" className="wr-laundry-btn" onClick={handleCleanAll}>
+              <HiOutlineSparkles size={14} /> Laundry done: mark{" "}
+              {stats.total - stats.clean} clean
+            </button>
+          )}
         </section>
 
         {/* Filters */}
         {!isEmpty && (
           <section className="wr-filters">
+            <input
+              type="search"
+              className="wr-search"
+              placeholder="Search: warm brown top"
+              aria-label="Search your wardrobe"
+              value={search.query}
+              onChange={(e) => search.setQuery(e.target.value)}
+            />
             <p className="text-(--text-dim) text-[0.8rem] font-medium mr-2">
               Filters:
             </p>
@@ -353,7 +433,7 @@ export default function Wardrobe() {
           </section>
         )}
 
-        {!loading && error && <div className="wr-error">{error}</div>}
+        {!loading && !stale && error && <div className="wr-error">{error}</div>}
 
         {isEmpty && (
           <motion.section
@@ -370,14 +450,29 @@ export default function Wardrobe() {
               Upload your first clothing item to start building AI-ready outfit
               combinations.
             </p>
-            <Link to="/wardrobe/new" className="wr-empty-cta">
+            <Link to="/item/new" className="wr-empty-cta">
               Upload First Item
             </Link>
           </motion.section>
         )}
 
-        {!loading && !isEmpty && (
+        {stale && (
+          <p className="wr-search-status" role="status">
+            Showing your saved copy while the server starts.
+          </p>
+        )}
+
+        {(!loading || stale) && !isEmpty && (
           <>
+            {search.query.trim().length >= 2 && (
+              <p className="wr-search-status" role="status">
+                {search.searching
+                  ? "Searching…"
+                  : search.failed
+                    ? "Search is unavailable right now."
+                    : `${displayedItems.length} closest matches`}
+              </p>
+            )}
             <section className="wr-grid" aria-label="Wardrobe items">
               {displayedItems.map((item, i) => {
                 return (
@@ -386,6 +481,7 @@ export default function Wardrobe() {
                     item={item}
                     index={i}
                     onDelete={handleDeleteItem}
+                onEdit={setEditingItem}
                     onToggleClean={handleToggleClean}
                     deleting={Boolean(deletingItemIds[item.id])}
                   />
@@ -400,6 +496,14 @@ export default function Wardrobe() {
             )}
             <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
           </>
+        )}
+        {editingItem && (
+          <EditItemModal
+            item={editingItem}
+            saving={saving}
+            onClose={() => setEditingItem(null)}
+            onSave={handleSaveItem}
+          />
         )}
       </div>
     </div>

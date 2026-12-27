@@ -259,6 +259,22 @@ function OutfitCard({
   outfit: OutfitRecommendation;
   index: number;
 }) {
+  const [wearState, setWearState] = useState<"idle" | "saving" | "done" | "error">(
+    "idle",
+  );
+
+  const handleWear = async () => {
+    setWearState("saving");
+    try {
+      await api.post("/wardrobe/worn", {
+        item_ids: outfit.items.map((item) => item._id),
+      });
+      setWearState("done");
+    } catch {
+      setWearState("error");
+    }
+  };
+
   return (
     <motion.section
       className="rec-card"
@@ -289,6 +305,21 @@ function OutfitCard({
           <ItemThumb key={item._id} item={item} />
         ))}
       </div>
+
+      <button
+        type="button"
+        className="rec-wear-btn"
+        onClick={handleWear}
+        disabled={wearState === "saving" || wearState === "done"}
+      >
+        {wearState === "done"
+          ? "Marked as worn ✓"
+          : wearState === "saving"
+            ? "Saving…"
+            : wearState === "error"
+              ? "Could not save. Try again"
+              : "I'm wearing this"}
+      </button>
     </motion.section>
   );
 }

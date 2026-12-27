@@ -14,6 +14,7 @@ import axios from "axios";
 import { FaArrowLeft } from "react-icons/fa6";
 import { useBackendStatus } from "../hooks/useBackendStatus";
 import BackendWakeSlider from "../components/BackendWakeSlider";
+import useAuthFeatures from "../hooks/useAuthFeatures";
 
 interface LoginFormData {
   email: string;
@@ -29,6 +30,7 @@ const Login: React.FC = () => {
 
   const { login, googleLogin, user } = useAuth();
   const { status } = useBackendStatus();
+  const { passwordReset } = useAuthFeatures();
   const navigate = useNavigate();
   const [serverError, setServerError] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -155,6 +157,14 @@ const Login: React.FC = () => {
               <p className="text-xs text-red-500 -mt-2">
                 {errors.password.message}
               </p>
+            )}
+
+            {passwordReset && (
+              <div className="form-options">
+                <Link to="/forgot-password" className="forgot-password">
+                  Forgot Password?
+                </Link>
+              </div>
             )}
 
             <button

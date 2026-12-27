@@ -7,6 +7,7 @@ import {
   HiOutlineSparkles,
 } from "react-icons/hi";
 import api from "../services/api";
+import { postAiJob } from "../services/aiJobs";
 import UploadModeTabs from "../components/upload/UploadModeTabs";
 import UploadSelectField from "../components/upload/UploadSelectField";
 import UploadImageSlot, {
@@ -113,6 +114,25 @@ function resolveSelectValue(
   return match ? match.value : fallback;
 }
 
+/** A sentence describing the closest item already owned, if any. */
+async function findDuplicate(
+  frontB64: string,
+  aiDescription: string,
+): Promise<string | null> {
+  try {
+    const { data } = await api.post("/wardrobe/duplicates", {
+      front_image_b64: frontB64,
+      ai_description: aiDescription,
+    });
+    const match = data.matches?.[0];
+    return match
+      ? `This looks like the ${match.color} ${match.item_type} already in your closet.`
+      : null;
+  } catch {
+    return null; // The check is optional.
+  }
+}
+
 function extractErrorDetail(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;
   if (!("response" in error)) return undefined;
@@ -176,6 +196,9 @@ export default function UploadItem() {
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
+  const [savingAll, setSavingAll] = useState<string | null>(null);
+
   const selectedCandidate = useMemo(
     () =>
       outfitCandidates.find(
@@ -227,7 +250,7 @@ export default function UploadItem() {
   };
 
   const requestMetadata = async (frontB64: string, backB64?: string | null) => {
-    const { data } = await api.post("/wardrobe/analyze/metadata", {
+    const data = await postAiJob("/wardrobe/analyze/metadata", {
       front_image_b64: frontB64,
       back_image_b64: backB64 || null,
     });
@@ -243,7 +266,7 @@ export default function UploadItem() {
     formData.append("front_image", frontImage.file);
     if (backImage.file) formData.append("back_image", backImage.file);
 
-    const { data } = await api.post("/wardrobe/analyze/direct", formData, {
+    const data = await postAiJob("/wardrobe/analyze/direct", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     });
 
@@ -273,7 +296,7 @@ export default function UploadItem() {
     const formData = new FormData();
     formData.append("image", outfitImage.file);
 
-    const { data } = await api.post("/wardrobe/analyze/outfit", formData, {
+    const data = await postAiJob("/wardrobe/analyze/outfit", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     });
 
@@ -359,6 +382,55 @@ export default function UploadItem() {
     }
   };
 
+  /** Analyse and save every detected garment, one after another. */
+  const handleSaveAll = async () => {
+    setError(null);
+    setSuccess(null);
+    let saved = 0;
+    const problems: string[] = [];
+
+    for (const [index, candidate] of outfitCandidates.entries()) {
+      const position = `Piece ${index + 1} of ${outfitCandidates.length}`;
+      setSavingAll(`${position}: analysing…`);
+      try {
+        const metadata: AiMetadata = await requestMetadata(
+          candidate.front_image_b64,
+        );
+        const duplicate = await findDuplicate(
+          candidate.front_image_b64,
+          metadata.ai_description ?? "",
+        );
+        if (duplicate && !window.confirm(`${duplicate} Save it anyway?`)) {
+          continue;
+        }
+        setSavingAll(`${position}: saving…`);
+        await api.post("/wardrobe/confirm", {
+          front_image_b64: candidate.front_image_b64,
+          ingestion_mode: "outfit_photo",
+          category: resolveSelectValue(metadata.category, CATEGORIES, "accessory"),
+          item_type: metadata.item_type || "Item",
+          color: metadata.color || "Unknown",
+          pattern: resolveSelectValue(metadata.pattern, PATTERNS, "other"),
+          season: resolveSelectValue(metadata.season, SEASONS, "") || null,
+          material: metadata.material || null,
+          ai_description: metadata.ai_description || "",
+        });
+        saved += 1;
+      } catch (err: unknown) {
+        problems.push(
+          `${position}: ${extractErrorDetail(err) ?? "could not be saved"}`,
+        );
+      }
+    }
+
+    setSavingAll(null);
+    if (problems.length) setError(problems.join(" · "));
+    if (saved) {
+      setSuccess(`Saved ${saved} item${saved === 1 ? "" : "s"} to your closet.`);
+      if (!problems.length) setTimeout(() => navigate("/closet"), 2000);
+    }
+  };
+
   const handleReview = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -386,6 +458,16 @@ export default function UploadItem() {
     if (!form.color) return setError("Please enter a color.");
 
     setShowConfirm(true);
+
+    // Runs while the dialog is open; the warning appears when it is ready.
+    setDuplicateWarning(null);
+    const preview =
+      uploadMode === "direct_item"
+        ? frontImage.b64
+        : selectedCandidate?.front_image_b64;
+    if (preview && form.aiDescription) {
+      void findDuplicate(preview, form.aiDescription).then(setDuplicateWarning);
+    }
   };
 
   const handleConfirmUpload = async () => {
@@ -576,6 +658,16 @@ export default function UploadItem() {
                     setForm((prev) => ({ ...prev, aiDescription: "" }));
                   }}
                 />
+                {outfitCandidates.length > 1 && (
+                  <button
+                    type="button"
+                    className="up-save-all-btn"
+                    onClick={handleSaveAll}
+                    disabled={savingAll !== null}
+                  >
+                    {savingAll ?? `Save all ${outfitCandidates.length} pieces`}
+                  </button>
+                )}
               </>
             )}
 
@@ -775,6 +867,7 @@ export default function UploadItem() {
         frontPreview={confirmFrontPreview}
         backPreview={confirmBackPreview}
         form={form}
+        duplicateWarning={duplicateWarning}
         onClose={() => setShowConfirm(false)}
         onConfirm={handleConfirmUpload}
       />

@@ -1,5 +1,6 @@
 import api from "./api";
 import imageQueue from "./imageQueue";
+import { readImage, saveImage } from "./offlineCache";
 
 type CacheEntry = {
   url: string;
@@ -13,11 +14,16 @@ async function _fetchBlobUrl(imageId: string, attempt = 0): Promise<string> {
   const MAX_ATTEMPTS = 3;
   const BACKOFF_BASE_MS = 150;
 
+  // Item photos never change for an id, so a saved copy is always valid.
+  const saved = await readImage(imageId);
+  if (saved) return URL.createObjectURL(saved);
+
   try {
     const resp = await api.get(`/wardrobe/image/${imageId}`, {
       responseType: "blob",
       timeout: 20000,
     });
+    void saveImage(imageId, resp.data as Blob);
     const objectUrl = URL.createObjectURL(resp.data as Blob);
     return objectUrl;
   } catch (err) {
