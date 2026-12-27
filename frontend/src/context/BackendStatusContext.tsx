@@ -8,13 +8,40 @@ import {
 const WAKE_URL = "https://9qk1chspm2.execute-api.us-east-2.amazonaws.com/prod/wake";
 const HEALTH_URL = `${BACKEND_BASE_URL}/health`;
 const MAX_RETRY_MS = 5 * 60 * 1000;
-const SIMULATED_BOOT_DURATION_MS = 75 * 1000; // 75 seconds estimated cold start
+// A cold start takes about 2 minutes. Each browser then learns from the last one.
+const DEFAULT_BOOT_MS = 120 * 1000;
+const BOOT_TIME_KEY = "styleo_last_boot_ms";
+
+const expectedBootMs = (): number => {
+  try {
+    const saved = Number(window.localStorage.getItem(BOOT_TIME_KEY));
+    if (saved >= 60_000 && saved <= 240_000) return saved;
+  } catch {
+    // Storage blocked: use the default.
+  }
+  return DEFAULT_BOOT_MS;
+};
+
+const saveBootMs = (ms: number): void => {
+  try {
+    window.localStorage.setItem(BOOT_TIME_KEY, String(Math.round(ms)));
+  } catch {
+    // Storage blocked: nothing to remember.
+  }
+};
 const HEALTH_POLL_MS = 5_000; // 5 seconds between /health polls
 const getCurrentTime = () => Date.now();
 
 export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [status, setStatus] = useState<BackendStatus>("idle");
   const [progress, setProgress] = useState(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [estimateSeconds, setEstimateSeconds] = useState(
+    DEFAULT_BOOT_MS / 1000,
+  );
+  // Refs, because the polling callbacks outlive the render that created them.
+  const sliderShownRef = useRef(false);
+  const coldStartRef = useRef(false);
 
   const pollTimeoutRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
   const progressIntervalRef = useRef<ReturnType<typeof window.setInterval> | null>(null);
@@ -35,36 +62,40 @@ export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({
   const startProgressSimulation = () => {
     if (progressIntervalRef.current) return;
 
-    // Reset progress and start smooth increment
-    setProgress(0);
-    const tickMs = 150;
-    // Over 75 seconds, we increment to 95% max
-    const totalTicks = SIMULATED_BOOT_DURATION_MS / tickMs;
-    const incrementPerTick = 95 / totalTicks;
+    sliderShownRef.current = true;
+    const expected = expectedBootMs();
+    setEstimateSeconds(Math.round(expected / 1000));
 
-    progressIntervalRef.current = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 95) {
-          if (progressIntervalRef.current) {
-            clearInterval(progressIntervalRef.current);
-            progressIntervalRef.current = null;
-          }
-          return 95;
-        }
-        return Math.min(95, prev + incrementPerTick);
-      });
-    }, tickMs);
+    // Derived from the clock, so throttled background tabs stay accurate:
+    // 0-95% over the expected time, then a slow creep that stops at 99%.
+    const tick = () => {
+      const elapsed = getCurrentTime() - startedRef.current;
+      const overdue = Math.max(0, elapsed - expected);
+      setElapsedSeconds(Math.floor(elapsed / 1000));
+      setProgress(
+        elapsed < expected
+          ? (elapsed / expected) * 95
+          : 95 + 4 * (1 - Math.exp(-overdue / 60_000)),
+      );
+    };
+    tick();
+    progressIntervalRef.current = setInterval(tick, 500);
   };
 
   const completeProgress = () => {
     // Stop simulated progress and rapidly zip to 100%
     cleanTimers();
+    if (coldStartRef.current) {
+      saveBootMs(getCurrentTime() - startedRef.current);
+      coldStartRef.current = false;
+    }
     setStatus("ready");
     setProgress(100);
 
     // Stay at 100% / ready for a brief moment for visual satisfaction, then clear
     pollTimeoutRef.current = setTimeout(() => {
       if (!isCancelledRef.current) {
+        sliderShownRef.current = false;
         setStatus("idle");
         setProgress(0);
       }
@@ -76,7 +107,7 @@ export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({
    * Called after /wake returns 200 (EC2 running) to confirm the FastAPI app
    * has finished booting and is actually serving requests.
    */
-  const pollHealth = async (wasAlreadyRunning: boolean): Promise<void> => {
+  const pollHealth = async (): Promise<void> => {
     if (isCancelledRef.current) return;
 
     // If EC2 was already running and this is the very first silent check,
@@ -89,7 +120,7 @@ export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({
         const body = await res.json();
         if (body?.status === "ok") {
           // App is truly ready.
-          if (status === "waking" || status === "health-check" || progress > 0) {
+          if (sliderShownRef.current) {
             completeProgress();
           } else {
             // Silent — backend was already fully healthy on first load
@@ -105,7 +136,7 @@ export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({
 
     // If this was a silent first-load check and health failed,
     // transition to visible "health-check" status so the user sees the slider.
-    if (wasAlreadyRunning && status === "idle") {
+    if (!sliderShownRef.current) {
       setStatus("health-check");
       startProgressSimulation();
     }
@@ -113,7 +144,7 @@ export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({
     // Retry if within time budget
     const elapsed = getCurrentTime() - startedRef.current;
     if (!isCancelledRef.current && elapsed + HEALTH_POLL_MS < MAX_RETRY_MS) {
-      pollTimeoutRef.current = setTimeout(() => pollHealth(false), HEALTH_POLL_MS);
+      pollTimeoutRef.current = setTimeout(pollHealth, HEALTH_POLL_MS);
     } else if (!isCancelledRef.current) {
       // Exhausted budget
       cleanTimers();
@@ -131,17 +162,17 @@ export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({
 
       if (res.status === 200) {
         // EC2 is running — now verify the FastAPI app is healthy.
-        const wasAlreadyRunning = status !== "waking" && progress === 0;
-        if (status === "waking") {
+        if (sliderShownRef.current) {
           // Keep "waking" status visible while health-checking
           setStatus("health-check");
         }
-        pollHealth(wasAlreadyRunning);
+        pollHealth();
         return;
       }
 
       if (res.status === 202) {
         // EC2 is starting up. Transition status to waking and start simulation.
+        coldStartRef.current = true;
         setStatus("waking");
         startProgressSimulation();
 
@@ -174,6 +205,8 @@ export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({
     cleanTimers();
     isCancelledRef.current = false;
     startedRef.current = getCurrentTime();
+    sliderShownRef.current = false;
+    coldStartRef.current = false;
     setProgress(0);
     setStatus("idle");
     void ping();
@@ -197,7 +230,14 @@ export const BackendStatusProvider: React.FC<{ children: React.ReactNode }> = ({
   const isWaking = status === "waking" || status === "health-check" || status === "ready" || status === "error";
 
   return (
-    <BackendStatusContext.Provider value={{ status, progress, isWaking, triggerWake }}>
+    <BackendStatusContext.Provider value={{
+        status,
+        progress,
+        elapsedSeconds,
+        estimateSeconds,
+        isWaking,
+        triggerWake,
+      }}>
       {children}
     </BackendStatusContext.Provider>
   );

@@ -163,7 +163,7 @@
 
 .input-container label {
   @apply text-[0.8rem] font-bold uppercase tracking-wider transition-colors duration-300;
-  color: var(--muted);
+  color: var(--text-dim);
 }
 
 .input-container input,

@@ -20,11 +20,12 @@
 .rec-root {
   @apply min-h-screen bg-(--bg) text-(--text-primary) font-(family-name:--font-body)
          transition-colors duration-300;
+  padding-top: clamp(4.5rem, 8vw, 5.5rem);
 }
 
 .rec-container {
-  @apply mx-auto max-w-[68.75rem]
-         p-[clamp(1.5rem,4vw,3.5rem)_clamp(1rem,4vw,2rem)];
+  @apply mx-auto max-w-[82rem]
+         p-[clamp(1.5rem,3vw,2.25rem)_clamp(1.25rem,5vw,3.5rem)_clamp(2.5rem,5vw,4rem)];
 }
 
 .rec-back-wrap {
@@ -274,4 +275,21 @@
   .rec-items {
     @apply px-4;
   }
+}
+
+/*  Empty state hint  */
+.rec-hint {
+  @apply text-center text-(--text-dim) text-[0.9rem];
+  padding: 3rem 1rem;
+}
+
+.rec-hint-chips {
+  @apply flex flex-wrap justify-center gap-2;
+  margin-top: 1rem;
+}
+
+.rec-hint-chip {
+  @apply rounded-full border border-(--border-subtle) bg-(--surface-1) text-(--text-primary)
+         cursor-pointer transition-colors hover:border-(--accent);
+  padding: 0.45rem 1rem;
 }

@@ -23,11 +23,11 @@ const COMPARISONS = [
   {
     feature: "Context Awareness",
     chatgpt:
-      "Only responds to your text prompt. No weather, calendar, or event integration.",
+      "Only knows what you type in each conversation.",
     styleo:
-      "Cross-references weather, calendar events, and dress codes to assemble outfits.",
+      "Combines your occasion, preferences and style profile to assemble outfits.",
     chatgptBadge: "Text only",
-    styleoBadge: "Multi-signal",
+    styleoBadge: "Personalised",
   },
   {
     feature: "Outfit Assembly",
@@ -154,17 +154,17 @@ const BENEFITS = [
   {
     icon: <IconRepeat />,
     title: "No Unintentional Repeats",
-    desc: "Wear tracking rotates your wardrobe evenly and alerts you before repeating too soon.",
+    desc: "Wear tracking holds recently worn tops back from new suggestions.",
   },
   {
     icon: <IconCloud />,
-    title: "Weather-Aware Styling",
-    desc: "Live weather feeds into every suggestion. Rain forecast? Waterproof layers get auto-prioritized.",
+    title: "Occasion-Aware Styling",
+    desc: "Tell it where you are going. Office, gym or date night changes what gets suggested.",
   },
   {
     icon: <IconBarChart />,
-    title: "Wardrobe Utilization Insights",
-    desc: "Spot underused pieces, find gaps in your collection, and see cost-per-wear for each item.",
+    title: "Wear Tracking",
+    desc: "Every item keeps its wear count and whether it is clean.",
   },
   {
     icon: <IconDroplet />,
@@ -173,8 +173,8 @@ const BENEFITS = [
   },
   {
     icon: <IconBriefcase />,
-    title: "Travel Packing Help",
-    desc: "Builds capsule wardrobes for trips based on destination weather, duration, and planned events.",
+    title: "Your Style Profile",
+    desc: "Body type, favourite colours and style preferences shape each suggestion.",
   },
 ];
 
@@ -244,8 +244,8 @@ const AboutPage: React.FC = () => {
           <p className="ab-hero-body">
             StyleO isn&apos;t a generic AI that forgets you after every
             conversation. It&apos;s a dedicated wardrobe intelligence platform
-            that remembers every garment you own, tracks wear cycles, reads the
-            weather, checks your calendar — and assembles outfits from{" "}
+            that remembers every garment you own, tracks wear cycles, and
+            assembles outfits for your occasion from{" "}
             <strong style={{ color: "var(--text-primary)" }}>
               your actual clothes
             </strong>

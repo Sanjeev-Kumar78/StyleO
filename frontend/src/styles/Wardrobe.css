@@ -79,6 +79,12 @@
          bg-(--accent-surface) text-(--accent) font-(family-name:--font-body) font-medium py-[0.32rem] px-[0.7rem] text-[0.72rem];
 }
 
+/*  Filters  */
+.wr-filters {
+  @apply flex flex-wrap items-center gap-2;
+  margin-bottom: 1.25rem;
+}
+
 /*  Item grid  */
 .wr-grid {
   @apply grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-[clamp(0.8rem,1.4vw,1.15rem)];
