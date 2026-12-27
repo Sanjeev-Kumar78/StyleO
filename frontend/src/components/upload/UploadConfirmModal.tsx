@@ -15,6 +15,7 @@ interface UploadConfirmModalProps {
   frontPreview: string | null;
   backPreview?: string | null;
   form: ConfirmFormState;
+  duplicateWarning?: string | null;
   onClose: () => void;
   onConfirm: () => void;
 }
@@ -26,6 +27,7 @@ export default function UploadConfirmModal({
   frontPreview,
   backPreview,
   form,
+  duplicateWarning,
   onClose,
   onConfirm,
 }: UploadConfirmModalProps) {
@@ -60,6 +62,11 @@ export default function UploadConfirmModal({
             </div>
 
             <div className="up-confirm-body">
+              {duplicateWarning && (
+                <p className="up-duplicate-warning" role="alert">
+                  {duplicateWarning}
+                </p>
+              )}
               <div className="up-confirm-images">
                 {frontPreview && (
                   <img

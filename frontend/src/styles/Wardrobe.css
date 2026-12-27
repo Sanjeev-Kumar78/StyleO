@@ -243,3 +243,50 @@
 .wr-loading-more {
   @apply flex justify-center mt-6;
 }
+
+/*  Laundry basket  */
+.wr-laundry-btn {
+  @apply inline-flex items-center gap-1.5 rounded-full cursor-pointer border-none
+         bg-(--accent) text-(--accent-text) font-medium text-[0.72rem] py-[0.32rem] px-[0.8rem] ml-auto;
+}
+
+/*  Edit item modal  */
+.wr-modal-overlay {
+  @apply fixed inset-0 z-[100] flex items-center justify-center p-4;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.wr-modal {
+  @apply w-full max-w-sm flex flex-col gap-3 p-5 rounded-2xl overflow-y-auto
+         border border-(--border) text-(--text-primary);
+  background: var(--bg-elevated);
+  max-height: calc(100dvh - 2rem);
+}
+
+.wr-modal-header {
+  @apply flex items-center justify-between;
+}
+
+.wr-modal-header button {
+  @apply bg-transparent border-none cursor-pointer text-(--text-dim);
+}
+
+.wr-field {
+  @apply flex flex-col gap-1 text-[0.75rem] text-(--text-dim);
+}
+
+.wr-field input,
+.wr-field select {
+  @apply rounded-lg border border-(--border-subtle) bg-(--surface-1) text-(--text-primary)
+         text-[0.85rem] px-3 py-2 outline-none capitalize;
+}
+
+/*  Search  */
+.wr-search {
+  @apply w-full sm:w-72 mr-3 rounded-full border border-(--border-subtle) bg-(--surface-1)
+         text-(--text-primary) text-[0.85rem] px-4 py-2 outline-none;
+}
+
+.wr-search-status {
+  @apply text-(--text-dim) text-[0.85rem] mb-4;
+}

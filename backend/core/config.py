@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     # Background removal / ONNXRuntime
     REMBG_ENABLE_GPU: bool = Field(default=False)
 
+    # Email (password reset). Left empty, the feature is hidden.
+    SMTP_HOST: str = Field(default="")
+    SMTP_PORT: int = Field(default=587)
+    SMTP_USERNAME: str = Field(default="")
+    SMTP_PASSWORD: str = Field(default="")
+    SMTP_FROM: str = Field(default="")
+
     # Logging
     LOG_LEVEL: str = Field(default="INFO")
 

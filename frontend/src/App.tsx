@@ -19,7 +19,10 @@ import { useAuth } from "./hooks/useAuth";
 import ProtectedNavBar from "./components/Protected_NavBar";
 import NavBar from "./components/NavBar";
 import Wardrobe from "./pages/Wardrobe";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import { getAccessToken } from "./services/api";
+import { hasOfflineData } from "./services/offlineCache";
 import { Analytics } from "@vercel/analytics/react";
 import { BackendStatusProvider } from "./context/BackendStatusContext";
 import { useEffect } from "react";
@@ -28,7 +31,8 @@ import { applySeo } from "./seo";
 function ProtectedRoute() {
   const { user, loading } = useAuth();
   if (loading) return null;
-  return user || getAccessToken() ? (
+  // A saved copy lets the installed app open before the server has woken.
+  return user || getAccessToken() || hasOfflineData() ? (
     <Outlet />
   ) : (
     <Navigate to="/login" replace={true} />
@@ -39,7 +43,12 @@ const AppContent: React.FC = () => {
   const { user, loading } = useAuth();
   const location = useLocation();
   const isAuthenticated = Boolean(user || getAccessToken());
-  const showNavBar = !["/login", "/signup"].includes(location.pathname);
+  const showNavBar = ![
+    "/login",
+    "/signup",
+    "/forgot-password",
+    "/reset-password",
+  ].includes(location.pathname);
 
   useEffect(() => {
     applySeo(location.pathname);
@@ -53,6 +62,8 @@ const AppContent: React.FC = () => {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/" element={<HomePage />} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/contact" element={<ContactPage />} />

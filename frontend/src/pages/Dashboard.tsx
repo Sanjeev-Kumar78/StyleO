@@ -253,7 +253,7 @@ export default function Dashboard() {
                   {formatDate(user.created_at)}
                 </span>
               )}
-              <Link to="/settings" className="db-hero-link">
+              <Link to="/profile" className="db-hero-link">
                 Profile & Settings →
               </Link>
             </div>

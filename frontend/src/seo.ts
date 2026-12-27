@@ -89,6 +89,18 @@ const routeMetadata: Record<string, SeoMetadata> = {
     canonicalPath: "/signup",
     robots: "noindex, nofollow",
   },
+  "/forgot-password": {
+    title: "Forgot Password | StyleO",
+    description: "Request a StyleO password reset link.",
+    canonicalPath: "/forgot-password",
+    robots: "noindex, nofollow",
+  },
+  "/reset-password": {
+    title: "Reset Password | StyleO",
+    description: "Choose a new StyleO password.",
+    canonicalPath: "/reset-password",
+    robots: "noindex, nofollow",
+  },
   "/dashboard": {
     title: "Dashboard | StyleO",
     description: "Your StyleO wardrobe dashboard.",

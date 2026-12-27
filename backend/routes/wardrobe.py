@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query, status
@@ -9,13 +10,25 @@ from beanie import PydanticObjectId
 from models.Model import User, WardrobeItem, ClothingCategory, WardrobeIngestionMode
 from routes.auth import get_current_user
 from services.image_service import preprocess_image, save_image, fetch_image, delete_image
-from services.ai_service import GeminiServiceError, generate_wardrobe_ai_description
+from services.ai_service import (
+    GeminiServiceError,
+    generate_wardrobe_ai_description,
+    get_voyage_multimodal_embedding,
+    get_voyage_query_embedding,
+)
+from services.similarity import (
+    DUPLICATE_THRESHOLD,
+    matches_text,
+    rank_by_similarity,
+)
 from services.bg_removal import remove_background_generic, extract_outfit_candidates, models_ready
 from workers.tasks import generate_and_store_embedding
 from pydantic import BaseModel, Field
 from core import rate_limit
+from services import jobs
 
 wardrobe_router = APIRouter(prefix="/wardrobe", tags=["Wardrobe"])
+logger = logging.getLogger(__name__)
 
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -79,6 +92,25 @@ class ConfirmItemRequest(BaseModel):
     ai_description: str
 
 
+class UpdateItemRequest(BaseModel):
+    """Editable details. Only the fields that are sent are changed."""
+    category: Optional[ClothingCategory] = None
+    item_type: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    color: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    pattern: Optional[str] = Field(default=None, max_length=80)
+    season: Optional[str] = Field(default=None, max_length=80)
+    material: Optional[str] = Field(default=None, max_length=80)
+
+
+class WearRequest(BaseModel):
+    item_ids: list[str] = Field(min_length=1, max_length=20)
+
+
+class DuplicateCheckRequest(BaseModel):
+    front_image_b64: str = Field(max_length=MAX_IMAGE_B64_CHARS)
+    ai_description: str = Field(min_length=1, max_length=2000)
+
+
 class AnalyzeMetadataRequest(BaseModel):
     front_image_b64: str = Field(max_length=MAX_IMAGE_B64_CHARS)
     back_image_b64: Optional[str] = Field(
@@ -121,68 +153,86 @@ def _assert_models_ready() -> None:
 
 
 async def _prepare_direct_images(
-    front_image: UploadFile,
-    back_image: Optional[UploadFile],
-) -> tuple[bytes, Optional[bytes], str, Optional[str]]:
-    """
-    Shared direct-upload image pipeline.
-    Returns:
-      front_webp, back_webp, front_b64, back_b64
-    """
-    _assert_image_upload(front_image, "front_image")
-
-    front_raw = await _read_image(front_image)
+    front_raw: bytes,
+    back_raw: Optional[bytes],
+) -> tuple[str, Optional[str]]:
+    """Remove the background and return both images as data URIs."""
     front_no_bg = await remove_background_generic(front_raw)
     front_webp, _ = preprocess_image(front_no_bg)
-    front_b64 = _to_data_uri(front_webp)
 
-    back_webp: Optional[bytes] = None
     back_b64: Optional[str] = None
-    if back_image:
-        _assert_image_upload(back_image, "back_image")
-        back_raw = await _read_image(back_image)
+    if back_raw:
         back_no_bg = await remove_background_generic(back_raw)
         back_webp, _ = preprocess_image(back_no_bg)
         back_b64 = _to_data_uri(back_webp)
 
-    return front_webp, back_webp, front_b64, back_b64
+    return _to_data_uri(front_webp), back_b64
 
 
-@wardrobe_router.post("/analyze/direct")
-async def analyze_direct_upload(
-    front_image: UploadFile = File(...),
-    back_image: Optional[UploadFile] = File(None),
-    current_user: User = Depends(get_current_user),
-):
-    _assert_models_ready()
-    await _limit_analysis(current_user)
+async def _run_analysis(user: User, background: bool, work):
+    """
+    Answer directly, or return a job id to poll when background=true.
+    Slow requests are otherwise cut off by the API gateway.
+    """
+    await _limit_analysis(user)
+    if background:
+        job_id = await jobs.start_job(str(user.id), work)
+        return JSONResponse(status_code=202, content={"job_id": job_id})
     try:
-        _, _, front_b64, back_b64 = await _prepare_direct_images(front_image, back_image)
-
-        return {
-            "mode": WardrobeIngestionMode.direct_item,
-            "images": {
-                "front_image_b64": front_b64,
-                "back_image_b64": back_b64,
-            },
-        }
+        return await work()
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@wardrobe_router.get("/jobs/{job_id}")
+async def get_analysis_job(
+    job_id: str, current_user: User = Depends(get_current_user)
+):
+    return await jobs.get_job(job_id, str(current_user.id))
+
+
+@wardrobe_router.post("/analyze/direct")
+async def analyze_direct_upload(
+    front_image: UploadFile = File(...),
+    back_image: Optional[UploadFile] = File(None),
+    background: bool = False,
+    current_user: User = Depends(get_current_user),
+):
+    _assert_models_ready()
+    _assert_image_upload(front_image, "front_image")
+    if back_image:
+        _assert_image_upload(back_image, "back_image")
+
+    # Read the uploads now: the files close when the request ends.
+    front_raw = await _read_image(front_image)
+    back_raw = await _read_image(back_image) if back_image else None
+
+    async def work() -> dict:
+        front_b64, back_b64 = await _prepare_direct_images(front_raw, back_raw)
+        return {
+            "mode": WardrobeIngestionMode.direct_item.value,
+            "images": {
+                "front_image_b64": front_b64,
+                "back_image_b64": back_b64,
+            },
+        }
+
+    return await _run_analysis(current_user, background, work)
+
+
 @wardrobe_router.post("/analyze/outfit")
 async def analyze_outfit_photo(
     image: UploadFile = File(...),
+    background: bool = False,
     current_user: User = Depends(get_current_user),
 ):
     _assert_image_upload(image, "image")
-
     _assert_models_ready()
-    await _limit_analysis(current_user)
-    try:
-        image_raw = await _read_image(image)
+    image_raw = await _read_image(image)
+
+    async def work() -> dict:
         candidate_images = await extract_outfit_candidates(
             image_raw, max_candidates=6)
         if not candidate_images:
@@ -205,41 +255,36 @@ async def analyze_outfit_photo(
             )
 
         return {
-            "mode": WardrobeIngestionMode.outfit_photo,
+            "mode": WardrobeIngestionMode.outfit_photo.value,
             "candidates": candidates,
         }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+
+    return await _run_analysis(current_user, background, work)
 
 
 @wardrobe_router.post("/analyze/metadata")
 async def analyze_metadata(
     payload: AnalyzeMetadataRequest,
+    background: bool = False,
     current_user: User = Depends(get_current_user),
 ):
-    await _limit_analysis(current_user)
-    try:
+    async def work() -> dict:
         front_image_data = _decode_data_uri(payload.front_image_b64)
         back_image_data = _decode_data_uri(
             payload.back_image_b64) if payload.back_image_b64 else None
+        try:
+            metadata_json_str = await generate_wardrobe_ai_description(
+                front_image_data=front_image_data,
+                back_image_data=back_image_data,
+            )
+        except GeminiServiceError as gemini_exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=str(gemini_exc),
+            )
+        return {"metadata": _parse_ai_metadata(metadata_json_str)}
 
-        metadata_json_str = await generate_wardrobe_ai_description(
-            front_image_data=front_image_data,
-            back_image_data=back_image_data,
-        )
-        metadata = _parse_ai_metadata(metadata_json_str)
-        return {"metadata": metadata}
-    except GeminiServiceError as gemini_exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(gemini_exc),
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return await _run_analysis(current_user, background, work)
 
 
 @wardrobe_router.post("/analyze/product-link", status_code=status.HTTP_501_NOT_IMPLEMENTED)
@@ -405,6 +450,127 @@ async def get_wardrobe_items(
         next_last_seen_created_at=next_cursor_created_at,
         next_last_seen_id=next_cursor_id,
     )
+
+
+def _public_item(item: WardrobeItem) -> dict:
+    """The shape the wardrobe grid uses: no embedding, a string id."""
+    return WardrobeListItemResponse(
+        **item.model_dump(exclude={"id", "embedding"}), id=str(item.id)
+    ).model_dump(mode="json")
+
+
+@wardrobe_router.post("/duplicates")
+async def find_duplicates(
+    payload: DuplicateCheckRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Items the user already owns that look like the one being uploaded."""
+    await _limit_analysis(current_user)
+    try:
+        vector = await get_voyage_multimodal_embedding(
+            text=payload.ai_description,
+            image_data=_decode_data_uri(payload.front_image_b64),
+        )
+    except Exception as exc:
+        # A warning is a nice-to-have: never block the upload because of it.
+        logger.warning("Duplicate check skipped: %s", exc)
+        return {"matches": []}
+
+    ranked = await rank_by_similarity(current_user, vector)
+    return {"matches": [
+        {**_public_item(item), "score": round(score, 3)}
+        for score, item in ranked[:3]
+        if score >= DUPLICATE_THRESHOLD
+    ]}
+
+
+@wardrobe_router.get("/search")
+async def search_wardrobe(
+    q: str = Query(min_length=2, max_length=200),
+    current_user: User = Depends(get_current_user),
+):
+    """Search in plain words, e.g. "warm brown top"."""
+    await rate_limit.hit(f"search:{current_user.id}", limit=120, window_seconds=3600)
+    try:
+        vector = await get_voyage_query_embedding(q)
+        ranked = await rank_by_similarity(current_user, vector)
+        items = [item for _, item in ranked[:12]]
+        mode = "semantic"
+    except Exception as exc:
+        logger.warning("Semantic search unavailable: %s", exc)
+        items = []
+    if not items:
+        owned = await WardrobeItem.find(
+            WardrobeItem.user_id == current_user.id).to_list()
+        items = [item for item in owned if matches_text(item, q)]
+        mode = "keyword"
+    return {"mode": mode, "items": [_public_item(item) for item in items]}
+
+
+async def _get_owned_item(item_id: str, user: User) -> WardrobeItem:
+    try:
+        object_id = PydanticObjectId(item_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    item = await WardrobeItem.get(object_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return item
+
+
+@wardrobe_router.post("/worn")
+async def wear_outfit(
+    payload: WearRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Mark every piece of an outfit as worn in one go."""
+    # Resolve all of them first, so a bad id changes nothing.
+    items = [await _get_owned_item(item_id, current_user)
+             for item_id in dict.fromkeys(payload.item_ids)]
+    now = datetime.now(timezone.utc)
+    for item in items:
+        item.is_clean = False
+        item.worn_count += 1
+        item.last_worn = [*(item.last_worn or []), now]
+        item.updated_at = now
+        await item.save()
+    return {"worn": len(items)}
+
+
+@wardrobe_router.post("/clean-all")
+async def clean_all_items(current_user: User = Depends(get_current_user)):
+    """Laundry day: mark every worn item as clean again."""
+    result = await WardrobeItem.find(
+        WardrobeItem.user_id == current_user.id,
+        WardrobeItem.is_clean == False,  # noqa: E712 - Beanie query syntax
+    ).update_many({"$set": {
+        "is_clean": True,
+        "updated_at": datetime.now(timezone.utc),
+    }})
+    return {"cleaned": result.modified_count}
+
+
+@wardrobe_router.patch("/{item_id}")
+async def update_wardrobe_item(
+    item_id: str,
+    payload: UpdateItemRequest,
+    current_user: User = Depends(get_current_user),
+):
+    item = await _get_owned_item(item_id, current_user)
+
+    changes = payload.model_dump(exclude_unset=True)
+    for required in ("category", "item_type", "color"):
+        if changes.get(required, "") is None:
+            del changes[required]
+    if not changes:
+        raise HTTPException(status_code=400, detail="No fields to update.")
+
+    for field, value in changes.items():
+        setattr(item, field, value)
+    item.updated_at = datetime.now(timezone.utc)
+    await item.save()
+    return item.model_dump(mode="json", exclude={"embedding"})
 
 
 @wardrobe_router.get("/image/{image_id}")

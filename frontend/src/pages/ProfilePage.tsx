@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { useAuth } from "../hooks/useAuth";
 import api, { BACKEND_BASE_URL } from "../services/api";
 import "../styles/Profile.css";
+import DeleteAccount from "../components/profile/DeleteAccount";
+import useAuthFeatures from "../hooks/useAuthFeatures";
 import {
   HiOutlineUser,
   HiOutlineKey,
@@ -56,6 +58,7 @@ interface ProfileFormValues {
 
 const ProfilePage = () => {
   const { user } = useAuth();
+  const { passwordReset } = useAuthFeatures();
   const [searchParams] = useSearchParams();
   const isOnboarding = searchParams.get("onboarding") === "true";
 
@@ -552,23 +555,19 @@ const ProfilePage = () => {
                 </div>
 
                 {/* Password change — local accounts only */}
-                {user?.provider === "local" && (
+                {user?.provider === "local" && passwordReset && (
                   <div className="pr-form-group">
                     <label className="pr-form-label">Password</label>
-                    <button
-                      type="button"
-                      className="pr-btn pr-btn-outline w-full"
-                      disabled
-                      style={{ opacity: 0.5 }}
-                    >
-                      Change Password (coming soon)
-                    </button>
+                    <Link to="/forgot-password" className="pr-btn pr-btn-outline w-full">
+                      Change password by email
+                    </Link>
                   </div>
                 )}
               </div>
             </div>
           </div>
         </div>
+        {user && <DeleteAccount user={user} />}
       </div>
     </div>
   );

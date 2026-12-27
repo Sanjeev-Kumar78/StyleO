@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent } from "react";
-import { HiOutlineCloudUpload } from "react-icons/hi";
+import { HiOutlineCamera, HiOutlineCloudUpload } from "react-icons/hi";
 
 export interface ImageSlot {
   file: File | null;
@@ -63,6 +63,20 @@ export default function UploadImageSlot({
         <strong>{label}</strong>
       </p>
       <p className="up-dropzone-hint">Click or drag</p>
+      {/* Opens the camera directly; shown on touch devices only. */}
+      <label className="up-camera-btn">
+        <HiOutlineCamera size={14} /> Take photo
+        <input
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="sr-only"
+          onChange={(e: ChangeEvent<HTMLInputElement>) => {
+            const file = e.target.files?.[0];
+            if (file) onFile(file);
+          }}
+        />
+      </label>
       <input
         ref={inputRef}
         type="file"

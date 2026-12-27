@@ -444,3 +444,32 @@
     0 0 40px var(--accent-glow),
     0 0 0 1px var(--accent-border);
 }
+
+/*  Duplicate warning  */
+.up-duplicate-warning {
+  @apply rounded-xl text-[0.8rem] px-3 py-2 mb-3;
+  border: 1px solid var(--warn-badge-border);
+  background: var(--warn-badge-bg);
+  color: var(--warn);
+}
+
+.up-save-all-btn {
+  @apply w-full rounded-full cursor-pointer bg-transparent text-(--accent) text-[0.85rem]
+         font-medium py-2 mt-2 border border-(--accent-border);
+}
+
+.up-save-all-btn:disabled {
+  @apply opacity-60 cursor-wait;
+}
+
+/*  Camera shortcut  */
+.up-camera-btn {
+  @apply hidden relative z-10 items-center gap-1 rounded-full cursor-pointer text-[0.75rem]
+         text-(--accent) px-3 py-1 mt-2 border border-(--accent-border);
+}
+
+@media (pointer: coarse) {
+  .up-camera-btn {
+    @apply inline-flex;
+  }
+}

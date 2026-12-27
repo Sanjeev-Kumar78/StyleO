@@ -14,3 +14,10 @@ createRoot(document.getElementById("root") as HTMLElement).render(
     </GoogleOAuthProvider>
   </React.StrictMode>
 );
+
+// Installable app: cache the shell so it opens while the server is asleep.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}

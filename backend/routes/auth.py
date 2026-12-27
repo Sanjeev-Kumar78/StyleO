@@ -1,4 +1,7 @@
+import hashlib
 import json
+import logging
+import secrets
 from beanie import PydanticObjectId
 from core.security import (
     create_access_token,
@@ -13,16 +16,37 @@ from fastapi import APIRouter, Request, Response, HTTPException, Depends, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.concurrency import run_in_threadpool
 from core import rate_limit
+from services.account_service import delete_account
+from services.email_service import email_enabled, send_email
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from models.Model import User, UserCreate, UserResponse, Provider
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
 from db import setup_redis
 
 
 class GoogleAuthRequest(BaseModel):
     credential: str
 
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str = Field(max_length=200)
+
+
+class DeleteAccountRequest(BaseModel):
+    # Password accounts confirm with it; Google accounts type their username.
+    password: str | None = Field(default=None, max_length=200)
+    username: str | None = Field(default=None, max_length=200)
+
+
+logger = logging.getLogger(__name__)
+RESET_PREFIX = "auth:reset:"
+RESET_TTL_SECONDS = 30 * 60
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
@@ -290,7 +314,6 @@ async def google_auth(body: GoogleAuthRequest, response: Response):
             await invalidate_user_auth_cache(user.id)
     else:
         # New user from Google — generate a unique username
-        import secrets
         base_username = name.replace(" ", "_").lower() or "user"
         username = base_username
         # ensure the username is not already taken; append random suffix until it is
@@ -321,3 +344,87 @@ async def google_auth(body: GoogleAuthRequest, response: Response):
 async def me(user: User = Depends(get_current_user)):
     """Return the currently authenticated user."""
     return user
+
+
+def _reset_key(token: str) -> str:
+    # Only a hash is stored, so reading Redis does not reveal usable links.
+    return RESET_PREFIX + hashlib.sha256(token.encode()).hexdigest()
+
+
+@auth_router.get("/features")
+async def auth_features():
+    return {"password_reset": email_enabled()}
+
+
+@auth_router.post("/forgot-password")
+async def forgot_password(body: ForgotPasswordRequest):
+    """Email a single-use link. The reply never reveals whether the account exists."""
+    if not email_enabled():
+        raise HTTPException(status_code=503, detail="Password reset is not available.")
+    email = body.email.lower().strip()
+    await rate_limit.hit(f"reset:{email}", limit=3, window_seconds=60 * 60)
+
+    user = await User.find_one(User.email == email)
+    if user and user.is_active and user.hashed_password:
+        token = secrets.token_urlsafe(32)
+        await setup_redis.redis_client.set(
+            _reset_key(token), str(user.id), ex=RESET_TTL_SECONDS)
+        link = f"{settings.FRONTEND_URL.strip().rstrip('/')}/reset-password?token={token}"
+        try:
+            await send_email(
+                user.email,
+                "Reset your StyleO password",
+                "Use this link within 30 minutes to choose a new password:\n\n"
+                f"{link}\n\nIf you did not ask for this, ignore this email.",
+            )
+        except Exception:
+            logger.exception("Could not send password reset email")
+    return {"message": "If that account exists, a reset link is on its way."}
+
+
+@auth_router.post("/reset-password")
+async def reset_password(body: ResetPasswordRequest):
+    try:
+        validate_password(body.password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # getdel makes the link single-use even if two requests race.
+    user_id = await setup_redis.redis_client.getdel(_reset_key(body.token))
+    user = await User.get(PydanticObjectId(user_id.decode())) if user_id else None
+    if user is None:
+        raise HTTPException(status_code=400, detail="This link is invalid or has expired.")
+
+    user.hashed_password = await run_in_threadpool(hash_password, body.password)
+    user.token_version += 1  # sign out every existing session
+    await user.save()
+    await invalidate_user_auth_cache(user.id)
+    await rate_limit.reset(f"login:{user.email}")
+    return {"message": "Password updated. You can now sign in."}
+
+
+@auth_router.delete("/account")
+async def delete_my_account(
+    body: DeleteAccountRequest,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+):
+    """Permanently delete the signed-in account and all of its data."""
+    await rate_limit.hit(f"delete:{current_user.id}", limit=5, window_seconds=15 * 60)
+    # The cached user has its password masked, so read it from the database.
+    user = await User.get(current_user.id)
+
+    if user.hashed_password:
+        confirmed = bool(body.password) and await run_in_threadpool(
+            verify_password, body.password, user.hashed_password.get_secret_value())
+        if not confirmed:
+            raise HTTPException(status_code=400, detail="Incorrect password.")
+    elif (body.username or "").strip().lower() != user.username.lower():
+        raise HTTPException(status_code=400, detail="The username does not match.")
+
+    await delete_account(user)
+    await invalidate_user_auth_cache(user.id)
+    response.delete_cookie(
+        key="access_token", path="/",
+        secure=settings.COOKIE_SECURE, samesite="none")
+    return {"message": "Account deleted"}

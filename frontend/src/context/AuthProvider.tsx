@@ -8,6 +8,7 @@ import {
   type SignupData,
 } from "./AuthContext";
 import exportedRoutes from "../api/config";
+import { clearOfflineData } from "../services/offlineCache";
 
 const authUrl = exportedRoutes.auth as string;
 
@@ -24,6 +25,7 @@ const fetchCurrentUser = async (): Promise<User | null> => {
     // Network/gateway errors should not drop a valid in-memory/session token.
     if (statusCode === 401 || statusCode === 403) {
       clearAccessToken();
+      await clearOfflineData();
     }
     return null;
   }
@@ -59,6 +61,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const login = async (credentials: LoginCredentials) => {
+    await clearOfflineData(); // never show the previous user's copy
     const formData = new URLSearchParams();
     formData.append("username", credentials.email); // OAuth2 spec uses 'username' field
     formData.append("password", credentials.password);
@@ -79,6 +82,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const signup = async (data: SignupData) => {
+    await clearOfflineData(); // never show the previous user's copy
     const response = await api.post(`${authUrl}/register`, data);
     const token = response.data?.access_token;
     if (typeof token === "string" && token.length > 0) {
@@ -91,6 +95,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const googleLogin = async (credential: string) => {
+    await clearOfflineData(); // never show the previous user's copy
     const response = await api.post(`${authUrl}/google`, { credential });
     const token = response.data?.access_token;
     if (typeof token === "string" && token.length > 0) {
@@ -105,6 +110,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       await api.post(`${authUrl}/logout`);
     } finally {
       clearAccessToken();
+      await clearOfflineData();
       setUser(null);
       window.location.assign("/login");
     }
