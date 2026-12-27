@@ -325,6 +325,14 @@ const Signup: React.FC = () => {
               />
             </div>
 
+            <p className="text-xs text-center" style={{ color: "var(--text-dim)" }}>
+              By continuing you agree to our{" "}
+              <a href="/privacy" className="underline">
+                Privacy Policy
+              </a>
+              .
+            </p>
+
             <div className="signup-link">
               Already have an account? <Link to="/login">Log in</Link>
             </div>

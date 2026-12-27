@@ -157,16 +157,6 @@ const Login: React.FC = () => {
               </p>
             )}
 
-            <div className="form-options">
-              <span
-                className="forgot-password"
-                style={{ opacity: 0.5, cursor: "not-allowed" }}
-                title="Coming soon"
-              >
-                Forgot Password?
-              </span>
-            </div>
-
             <button
               type="submit"
               className="submit-button"
@@ -209,6 +199,14 @@ const Login: React.FC = () => {
                 text="signin_with"
               />
             </div>
+
+            <p className="text-xs text-center" style={{ color: "var(--text-dim)" }}>
+              By continuing you agree to our{" "}
+              <a href="/privacy" className="underline">
+                Privacy Policy
+              </a>
+              .
+            </p>
 
             <div className="signup-link">
               Don&apos;t have an account? <Link to="/signup">Sign up</Link>
