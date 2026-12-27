@@ -14,6 +14,12 @@
 
 StyleO is a personalized digital wardrobe management system that combines artificial intelligence with wardrobe tracking to deliver smart outfit recommendations. The platform tracks clothing inventory, maintains the state of garments (clean, dirty, worn), and uses machine learning to generate contextual outfit suggestions based on user preferences and availability.
 
+## Demo
+
+[![Watch the StyleO demo (2 min 24 s)](docs/demo/poster.jpg)](docs/demo/styleo-demo.mp4)
+
+Sign-in, single-item and outfit-photo uploads with AI tagging, wardrobe tracking and outfit recommendations, recorded on the live site.
+
 ## Table of Contents
 
 - [Overview](#overview)
