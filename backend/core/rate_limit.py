@@ -22,14 +22,10 @@ def _too_many() -> HTTPException:
 def client_address(request: Request) -> str:
     """Best guess at the caller's IP behind API Gateway and nginx.
 
-    Only the last entry of a header is used: the caller can prepend their own
-    values, but the closest proxy appends the address it actually saw.
+    Only the last X-Forwarded-For entry is used, because a caller can prepend
+    their own values. The Forwarded header is ignored: the live proxy passes it
+    through from the caller unchanged.
     """
-    last = request.headers.get("forwarded", "").split(",")[-1]
-    for part in last.split(";"):
-        name, _, value = part.strip().partition("=")
-        if name.lower() == "for" and value:
-            return value.strip('"')
     forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
     if forwarded_for:
         return forwarded_for
