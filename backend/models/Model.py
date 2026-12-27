@@ -2,7 +2,7 @@ from enum import Enum
 from typing import List, Optional
 from pydantic import BaseModel, EmailStr, Field, SecretStr, field_validator
 from beanie import Document, PydanticObjectId, before_event, Replace, Update
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from pymongo import IndexModel, ASCENDING, DESCENDING
 
 
@@ -41,6 +41,8 @@ class User(Document):
     hashed_password: Optional[SecretStr] = None
     provider: Provider = Field(default=Provider.local)
     is_active: bool = True
+    # Bumped to invalidate previously issued sign-in tokens
+    token_version: int = 0
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
 
@@ -49,9 +51,6 @@ class User(Document):
         self.updated_at = _utcnow()
 
     class Settings:
-        use_cache = True
-        cache_expiration_time = timedelta(seconds=60)
-        cache_capacity = 100
         name = "users"
         indexes = [
             IndexModel([("email", ASCENDING)], unique=True),

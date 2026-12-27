@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query, status
 from fastapi.responses import JSONResponse, Response
-from fastapi_cache.decorator import cache
 from beanie import PydanticObjectId
 
 from models.Model import User, WardrobeItem, ClothingCategory, WardrobeIngestionMode
@@ -13,9 +12,26 @@ from services.image_service import preprocess_image, save_image, fetch_image, de
 from services.ai_service import GeminiServiceError, generate_wardrobe_ai_description
 from services.bg_removal import remove_background_generic, extract_outfit_candidates, models_ready
 from workers.tasks import generate_and_store_embedding
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from core import rate_limit
 
 wardrobe_router = APIRouter(prefix="/wardrobe", tags=["Wardrobe"])
+
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_B64_CHARS = MAX_IMAGE_BYTES * 4 // 3 + 100
+
+
+async def _read_image(file: UploadFile) -> bytes:
+    data = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=413, detail="Image must be smaller than 10 MB.")
+    return data
+
+
+async def _limit_analysis(user: User) -> None:
+    await rate_limit.hit(f"analyze:{user.id}", limit=120, window_seconds=3600)
 
 
 def _assert_image_upload(file: UploadFile, field_name: str) -> None:
@@ -50,8 +66,9 @@ def _parse_ai_metadata(metadata_json_str: str) -> dict:
 
 
 class ConfirmItemRequest(BaseModel):
-    front_image_b64: str
-    back_image_b64: Optional[str] = None
+    front_image_b64: str = Field(max_length=MAX_IMAGE_B64_CHARS)
+    back_image_b64: Optional[str] = Field(
+        default=None, max_length=MAX_IMAGE_B64_CHARS)
     ingestion_mode: WardrobeIngestionMode = WardrobeIngestionMode.direct_item
     category: ClothingCategory
     item_type: str
@@ -63,8 +80,9 @@ class ConfirmItemRequest(BaseModel):
 
 
 class AnalyzeMetadataRequest(BaseModel):
-    front_image_b64: str
-    back_image_b64: Optional[str] = None
+    front_image_b64: str = Field(max_length=MAX_IMAGE_B64_CHARS)
+    back_image_b64: Optional[str] = Field(
+        default=None, max_length=MAX_IMAGE_B64_CHARS)
 
 
 class ProductLinkAnalyzeRequest(BaseModel):
@@ -113,7 +131,7 @@ async def _prepare_direct_images(
     """
     _assert_image_upload(front_image, "front_image")
 
-    front_raw = await front_image.read()
+    front_raw = await _read_image(front_image)
     front_no_bg = await remove_background_generic(front_raw)
     front_webp, _ = preprocess_image(front_no_bg)
     front_b64 = _to_data_uri(front_webp)
@@ -122,7 +140,7 @@ async def _prepare_direct_images(
     back_b64: Optional[str] = None
     if back_image:
         _assert_image_upload(back_image, "back_image")
-        back_raw = await back_image.read()
+        back_raw = await _read_image(back_image)
         back_no_bg = await remove_background_generic(back_raw)
         back_webp, _ = preprocess_image(back_no_bg)
         back_b64 = _to_data_uri(back_webp)
@@ -137,6 +155,7 @@ async def analyze_direct_upload(
     current_user: User = Depends(get_current_user),
 ):
     _assert_models_ready()
+    await _limit_analysis(current_user)
     try:
         _, _, front_b64, back_b64 = await _prepare_direct_images(front_image, back_image)
 
@@ -161,8 +180,9 @@ async def analyze_outfit_photo(
     _assert_image_upload(image, "image")
 
     _assert_models_ready()
+    await _limit_analysis(current_user)
     try:
-        image_raw = await image.read()
+        image_raw = await _read_image(image)
         candidate_images = await extract_outfit_candidates(
             image_raw, max_candidates=6)
         if not candidate_images:
@@ -199,6 +219,7 @@ async def analyze_metadata(
     payload: AnalyzeMetadataRequest,
     current_user: User = Depends(get_current_user),
 ):
+    await _limit_analysis(current_user)
     try:
         front_image_data = _decode_data_uri(payload.front_image_b64)
         back_image_data = _decode_data_uri(
@@ -299,13 +320,15 @@ async def confirm_wardrobe_item(
 
 
 @wardrobe_router.get("/")
-@cache(expire=240, namespace="wardrobe_items")
 async def get_wardrobe_items(
+    response: Response,
     last_seen_created_at: Optional[datetime] = Query(default=None),
     last_seen_id: Optional[str] = Query(default=None),
     limit: int = Query(default=20, ge=1),
     current_user: User = Depends(get_current_user),
 ):
+    # Per-user data that changes often: never let a browser or proxy reuse it.
+    response.headers["Cache-Control"] = "no-store"
     match_filter: dict = {
         "user_id": PydanticObjectId(str(current_user.id)),
     }
