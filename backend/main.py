@@ -68,11 +68,15 @@ cors_origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 async def block_cross_site_writes(request: Request, call_next):
     """CSRF guard: the auth cookie is SameSite=None, so check who is writing."""
     origin = request.headers.get("origin")
+    if origin:
+        trusted = origin in allowed_origins or bool(re.match(cors_origin_regex, origin))
+    else:
+        # Without an Origin, only callers that do not rely on the cookie pass.
+        trusted = ("access_token" not in request.cookies
+                   or "authorization" in request.headers)
     if (
         request.method in ("POST", "PUT", "PATCH", "DELETE")
-        and origin
-        and origin not in allowed_origins
-        and not re.match(cors_origin_regex, origin)
+        and not trusted
         # Browsers set this themselves; keeps the API's own /docs working.
         and request.headers.get("sec-fetch-site") != "same-origin"
     ):

@@ -4,7 +4,7 @@ Every function fails open: if Redis is unavailable, requests are allowed.
 """
 import logging
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
 
 from db import setup_redis
 
@@ -19,6 +19,23 @@ def _too_many() -> HTTPException:
     )
 
 
+def client_address(request: Request) -> str:
+    """Best guess at the caller's IP behind API Gateway and nginx.
+
+    Only the last entry of a header is used: the caller can prepend their own
+    values, but the closest proxy appends the address it actually saw.
+    """
+    last = request.headers.get("forwarded", "").split(",")[-1]
+    for part in last.split(";"):
+        name, _, value = part.strip().partition("=")
+        if name.lower() == "for" and value:
+            return value.strip('"')
+    forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+    if forwarded_for:
+        return forwarded_for
+    return request.client.host if request.client else "unknown"
+
+
 async def hit(key: str, limit: int, window_seconds: int) -> None:
     """Count this request and raise 429 once *key* is over *limit*.
 
@@ -29,9 +46,11 @@ async def hit(key: str, limit: int, window_seconds: int) -> None:
     if client is None:
         return
     try:
-        count = await client.incr(PREFIX + key)
-        if count == 1:
-            await client.expire(PREFIX + key, window_seconds)
+        # One transaction, so a counter can never be left without an expiry.
+        async with client.pipeline(transaction=True) as pipe:
+            pipe.set(PREFIX + key, 0, ex=window_seconds, nx=True)
+            pipe.incr(PREFIX + key)
+            _, count = await pipe.execute()
     except Exception as exc:
         logger.warning("Rate limit check failed: %s", exc)
         return

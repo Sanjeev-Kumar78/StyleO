@@ -173,6 +173,7 @@ async def register(body: UserCreate, response: Response):
 
 @auth_router.post("/login")
 async def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     response: Response = None,
 ):
@@ -190,9 +191,13 @@ async def login(
     """
     # OAuth2 spec uses 'username' field, but we use it for email
     email = form_data.username.lower().strip()
-    limit_key = f"login:{email}"
+    account_key = f"login:{email}"
+    client_key = f"{account_key}:{rate_limit.client_address(request)}"
     # Count the attempt before verifying it; a successful login resets the count.
-    await rate_limit.hit(limit_key, limit=10, window_seconds=15 * 60)
+    # The tight limit is per caller, so a stranger cannot lock the owner out;
+    # the higher per-account limit still caps guessing from many addresses.
+    await rate_limit.hit(client_key, limit=10, window_seconds=15 * 60)
+    await rate_limit.hit(account_key, limit=50, window_seconds=15 * 60)
     user = await User.find_one(User.email == email)
     if user is None or user.hashed_password is None or not await run_in_threadpool(
         verify_password,
@@ -208,7 +213,8 @@ async def login(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="Account is disabled")
 
-    await rate_limit.reset(limit_key)
+    await rate_limit.reset(client_key)
+    await rate_limit.reset(account_key)
     await invalidate_user_auth_cache(user.id)
     token = _issue_token(user)
 
