@@ -423,7 +423,7 @@
 
 /* Floating info chip */
 .hp-hero-chip {
-  @apply absolute rounded-xl whitespace-nowrap pointer-events-none bg-(--bg-elevated) border border-(--border-hi) backdrop-blur-[16px] text-(--text-dim);
+  @apply absolute z-10 rounded-xl whitespace-nowrap pointer-events-none bg-(--bg-elevated) border border-(--border-hi) backdrop-blur-[16px] text-(--text-dim);
   padding: 0.4rem 0.875rem;
   font-family: var(--font-body);
   font-size: 0.72rem;
