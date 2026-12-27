@@ -18,6 +18,9 @@ class Settings(BaseSettings):
 
     # Gemini AI
     GEMINI_API_KEY: str = Field(default="")
+    # "-latest" aliases follow Google's newest Flash models without a code change
+    GEMINI_DESCRIBE_MODEL: str = Field(default="gemini-flash-lite-latest")
+    GEMINI_RECOMMEND_MODEL: str = Field(default="gemini-flash-latest")
 
     # Voyage AI Embedding API
     VOYAGE_API_KEY: str = Field(default="")
