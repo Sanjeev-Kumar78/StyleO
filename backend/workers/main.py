@@ -32,8 +32,11 @@ result_backend = RedisAsyncResultBackend(
 )
 
 # Broker FIFO list-based queue backed by Redis.
+# The worker blocks on the queue while idle, so reads must not time out:
+# redis-py 8 defaults to 5 seconds, which crashed the worker over and over.
 broker = ListQueueBroker(
     url=settings.REDIS_DB_URL,
+    socket_timeout=None,
 ).with_result_backend(result_backend)
 
 logger.info("Taskiq broker configured. Redis Connetected")
